@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -27,12 +28,12 @@ import {
   AlertCircle,
   UploadCloud,
   X,
-  Link2,
   Key,
   Lock,
   ShieldCheck,
 } from "lucide-react";
-import { renderFormattedContent } from "@/lib/markdown";
+
+const MediumEditor = dynamic(() => import("@/app/components/MediumEditor"), { ssr: false });
 
 interface BlogItem {
   _id: string;
@@ -207,15 +208,12 @@ export default function DoctorDashboard() {
   const [excerpt, setExcerpt] = useState("");
   const [content, setContent] = useState("");
   const [published, setPublished] = useState(true);
-  const [editorPreview, setEditorPreview] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   // Cloudinary Upload State
   const [uploadingCover, setUploadingCover] = useState(false);
-  const [uploadingBodyImage, setUploadingBodyImage] = useState(false);
   const coverFileInputRef = useRef<HTMLInputElement>(null);
-  const bodyFileInputRef = useRef<HTMLInputElement>(null);
 
   // Change Password Modal State
   const [showPasswordModal, setShowPasswordModal] = useState(false);
@@ -269,54 +267,6 @@ export default function DoctorDashboard() {
     }
   };
 
-  // Hyperlink Modal State for DA & SEO Interlinking
-  const [showLinkModal, setShowLinkModal] = useState(false);
-  const [linkText, setLinkText] = useState("");
-  const [linkUrl, setLinkUrl] = useState("");
-
-  const handleOpenLinkModal = () => {
-    const textarea = document.getElementById("blog-content-area") as HTMLTextAreaElement;
-    if (textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const selected = content.substring(start, end).trim();
-      if (selected) {
-        setLinkText(selected);
-      }
-    }
-    setShowLinkModal(true);
-  };
-
-  const handleInsertLink = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!linkUrl.trim()) return;
-
-    const formattedAnchor = linkText.trim() || linkUrl.trim();
-    const markdownLink = `[${formattedAnchor}](${linkUrl.trim()})`;
-
-    const textarea = document.getElementById("blog-content-area") as HTMLTextAreaElement;
-    if (textarea) {
-      const start = textarea.selectionStart;
-      const end = textarea.selectionEnd;
-      const newContent = content.substring(0, start) + markdownLink + content.substring(end);
-      setContent(newContent);
-      setTimeout(() => {
-        textarea.focus();
-        textarea.setSelectionRange(start + markdownLink.length, start + markdownLink.length);
-      }, 50);
-    } else {
-      setContent((prev) => prev + " " + markdownLink);
-    }
-
-    setShowLinkModal(false);
-    setLinkText("");
-    setLinkUrl("");
-    setMessage({
-      type: "success",
-      text: "Hyperlink added! Boosts internal SEO & DA rank.",
-    });
-    setTimeout(() => setMessage(null), 3500);
-  };
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -368,69 +318,15 @@ export default function DoctorDashboard() {
     }
   };
 
-  const handleBodyImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith("image/")) {
-      setMessage({ type: "error", text: "Please select an image file." });
-      return;
-    }
-
-    if (file.size > 10 * 1024 * 1024) {
-      setMessage({ type: "error", text: "Image file size exceeds the 10MB limit." });
-      return;
-    }
-
-    setUploadingBodyImage(true);
-    setMessage(null);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to upload image to Cloudinary");
-      }
-
-      const markdownImage = `\n\n![Clinical Study / Radiographic Finding](${data.url})\n*Figure: Clinical observation / radiographic imaging*\n\n`;
-
-      const textarea = document.getElementById("blog-content-area") as HTMLTextAreaElement;
-      if (textarea) {
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const newContent = content.substring(0, start) + markdownImage + content.substring(end);
-        setContent(newContent);
-        setTimeout(() => {
-          textarea.focus();
-          textarea.setSelectionRange(start + markdownImage.length, start + markdownImage.length);
-        }, 50);
-      } else {
-        setContent((prev) => prev + markdownImage);
-      }
-
-      setMessage({
-        type: "success",
-        text: "Image uploaded to Cloudinary and inserted into article body!",
-      });
-      setTimeout(() => setMessage(null), 4000);
-    } catch (err: any) {
-      setMessage({
-        type: "error",
-        text: err.message || "Failed to upload image.",
-      });
-    } finally {
-      setUploadingBodyImage(false);
-      if (bodyFileInputRef.current) {
-        bodyFileInputRef.current.value = "";
-      }
-    }
+  const uploadBodyImageForEditor = async (file: File): Promise<string> => {
+    if (!file.type.startsWith("image/")) throw new Error("Please select an image file.");
+    if (file.size > 10 * 1024 * 1024) throw new Error("Image file size exceeds 10MB limit.");
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch("/api/upload", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Failed to upload image to Cloudinary");
+    return data.url;
   };
 
   // Search & Filter State
@@ -477,13 +373,73 @@ export default function DoctorDashboard() {
     }
   };
 
+  const markdownToHtml = (md: string): string => {
+    if (!md || md.trim().startsWith("<")) return md;
+    const lines = md.split("\n");
+    const html: string[] = [];
+    let inUl = false;
+    let inOl = false;
+
+    const formatInline = (text: string) =>
+      text
+        .replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1" />')
+        .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+    const closeLists = () => {
+      if (inUl) { html.push("</ul>"); inUl = false; }
+      if (inOl) { html.push("</ol>"); inOl = false; }
+    };
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) {
+        closeLists();
+        continue;
+      }
+      if (line === "---") {
+        closeLists();
+        html.push("<hr />");
+      } else if (line.startsWith("#### ")) {
+        closeLists();
+        html.push(`<h3>${formatInline(line.slice(5))}</h3>`);
+      } else if (line.startsWith("### ")) {
+        closeLists();
+        html.push(`<h2>${formatInline(line.slice(4))}</h2>`);
+      } else if (line.startsWith("## ")) {
+        closeLists();
+        html.push(`<h2>${formatInline(line.slice(3))}</h2>`);
+      } else if (line.startsWith("# ")) {
+        closeLists();
+        html.push(`<h1>${formatInline(line.slice(2))}</h1>`);
+      } else if (line.startsWith("> ")) {
+        closeLists();
+        html.push(`<blockquote><p>${formatInline(line.slice(2))}</p></blockquote>`);
+      } else if (line.startsWith("- ") || line.startsWith("* ")) {
+        if (inOl) { html.push("</ol>"); inOl = false; }
+        if (!inUl) { html.push("<ul>"); inUl = true; }
+        html.push(`<li>${formatInline(line.slice(2))}</li>`);
+      } else if (/^\d+\.\s+/.test(line)) {
+        if (inUl) { html.push("</ul>"); inUl = false; }
+        if (!inOl) { html.push("<ol>"); inOl = true; }
+        html.push(`<li>${formatInline(line.replace(/^\d+\.\s+/, ""))}</li>`);
+      } else {
+        closeLists();
+        html.push(`<p>${formatInline(line)}</p>`);
+      }
+    }
+    closeLists();
+    return html.join("");
+  };
+
   const applyTemplate = (tpl: typeof QUICK_TEMPLATES[0]) => {
     setTitle(tpl.title);
     setCategory(tpl.category);
     setTagsInput(tpl.tags.join(", "));
     setCoverImage(tpl.coverImage);
     setExcerpt(tpl.excerpt);
-    setContent(tpl.content);
+    setContent(markdownToHtml(tpl.content));
     setEditingId(null);
     setMessage({
       type: "success",
@@ -501,7 +457,6 @@ export default function DoctorDashboard() {
     setExcerpt("");
     setContent("");
     setPublished(true);
-    setEditorPreview(false);
   };
 
   const handleEditBlog = (blog: BlogItem) => {
@@ -511,7 +466,7 @@ export default function DoctorDashboard() {
     setTagsInput(blog.tags.join(", "));
     setCoverImage(blog.coverImage || PRESET_IMAGES[0].url);
     setExcerpt(blog.excerpt);
-    setContent(blog.content);
+    setContent(markdownToHtml(blog.content));
     setPublished(blog.published);
     setActiveTab("write");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -624,25 +579,6 @@ export default function DoctorDashboard() {
     } finally {
       setSaving(false);
     }
-  };
-
-  // Helper formatting tools
-  const insertFormatting = (prefix: string, suffix: string = "") => {
-    const textarea = document.getElementById("blog-content-area") as HTMLTextAreaElement;
-    if (!textarea) return;
-
-    const start = textarea.selectionStart;
-    const end = textarea.selectionEnd;
-    const selectedText = content.substring(start, end) || "text";
-    const replacement = `${prefix}${selectedText}${suffix}`;
-
-    const newContent = content.substring(0, start) + replacement + content.substring(end);
-    setContent(newContent);
-
-    setTimeout(() => {
-      textarea.focus();
-      textarea.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
-    }, 50);
   };
 
   const filteredBlogs = blogs.filter((b) => {
@@ -1159,179 +1095,19 @@ export default function DoctorDashboard() {
                 </div>
               </div>
 
-              {/* Markdown Content Editor */}
+              {/* WYSIWYG Article Body Editor */}
               <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-bold text-slate-700">
-                    Article Body Content (Markdown Supported) *
-                  </label>
-
-                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setEditorPreview(false)}
-                      className={`px-3 py-1 rounded-md font-semibold transition-colors ${
-                        !editorPreview ? "bg-white text-sky-700 shadow-2xs" : "text-slate-600"
-                      }`}
-                    >
-                      Editor
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditorPreview(true)}
-                      className={`px-3 py-1 rounded-md font-semibold transition-colors ${
-                        editorPreview ? "bg-white text-sky-700 shadow-2xs" : "text-slate-600"
-                      }`}
-                    >
-                      Preview Mode
-                    </button>
-                  </div>
-                </div>
-
-                {/* Formatting Shortcut Toolbar */}
-                {!editorPreview && (
-                  <div className="flex flex-wrap items-center gap-1 bg-slate-50 border border-slate-200 border-b-0 rounded-t-xl px-3 py-1.5 text-xs text-slate-700">
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("### ", "")}
-                      className="px-2 py-1 font-bold hover:bg-slate-200 rounded"
-                      title="Heading 3"
-                    >
-                      H3
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("#### ", "")}
-                      className="px-2 py-1 font-bold hover:bg-slate-200 rounded"
-                      title="Heading 4"
-                    >
-                      H4
-                    </button>
-                    <span className="w-px h-4 bg-slate-300 mx-1" />
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("**", "**")}
-                      className="px-2 py-1 font-bold hover:bg-slate-200 rounded"
-                      title="Bold"
-                    >
-                      B
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("*", "*")}
-                      className="px-2 py-1 italic hover:bg-slate-200 rounded"
-                      title="Italic"
-                    >
-                      I
-                    </button>
-                    <span className="w-px h-4 bg-slate-300 mx-1" />
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("- ", "")}
-                      className="px-2 py-1 hover:bg-slate-200 rounded"
-                      title="Bullet Point"
-                    >
-                      &bull; List
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("1. ", "")}
-                      className="px-2 py-1 hover:bg-slate-200 rounded"
-                      title="Numbered List"
-                    >
-                      1. List
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("> ", "")}
-                      className="px-2 py-1 hover:bg-slate-200 rounded"
-                      title="Doctor Quote / Callout"
-                    >
-                      Quote
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => insertFormatting("\n---\n")}
-                      className="px-2 py-1 hover:bg-slate-200 rounded"
-                      title="Divider line"
-                    >
-                      Divider
-                    </button>
-
-                    <span className="w-px h-4 bg-slate-300 mx-1" />
-
-                    {/* SEO Hyperlink Button */}
-                    <button
-                      type="button"
-                      onClick={handleOpenLinkModal}
-                      className="flex items-center gap-1.5 px-2.5 py-1 font-semibold text-xs bg-emerald-100 hover:bg-emerald-200 text-emerald-800 rounded transition-colors shadow-2xs"
-                      title="Add Hyperlink / Interlink another article for Domain Authority & Google SEO"
-                    >
-                      <Link2 size={13} className="text-emerald-700" />
-                      <span>Add Hyperlink (SEO &amp; DA)</span>
-                    </button>
-
-                    <span className="w-px h-4 bg-slate-300 mx-1" />
-
-                    {/* Cloudinary Inline Image Uploader */}
-                    <input
-                      ref={bodyFileInputRef}
-                      type="file"
-                      accept="image/*"
-                      onChange={handleBodyImageUpload}
-                      className="hidden"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => bodyFileInputRef.current?.click()}
-                      disabled={uploadingBodyImage}
-                      className="flex items-center gap-1.5 px-2.5 py-1 font-semibold text-xs bg-sky-100 hover:bg-sky-200 text-sky-800 rounded transition-colors disabled:opacity-50"
-                      title="Upload and insert clinical image or diagram via Cloudinary CDN"
-                    >
-                      {uploadingBodyImage ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin text-sky-700" />
-                          <span>Uploading...</span>
-                        </>
-                      ) : (
-                        <>
-                          <UploadCloud size={13} className="text-sky-700" />
-                          <span>Insert Image (Cloudinary)</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                {!editorPreview ? (
-                  <textarea
-                    id="blog-content-area"
-                    rows={14}
-                    required
-                    value={content}
-                    onChange={(e) => setContent(e.target.value)}
-                    placeholder="Write clinical insights, treatment overviews, patient rehabilitation advice here in English or Hindi (हिन्दी)... Supports markdown headings, bullet points, hyperlinks, and images."
-                    className="w-full p-4 bg-slate-50 border border-slate-200 rounded-b-xl text-sm font-sans focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-400 leading-relaxed font-medium"
-                  />
-                ) : (
-                  <div className="min-h-[350px] p-6 bg-white border border-slate-200 rounded-xl prose max-w-none text-slate-800">
-                    <h1 className="text-2xl font-bold text-[#1E3A5F] mb-3">{title || "Article Title Preview"}</h1>
-                    <div className="flex items-center gap-3 text-xs text-slate-500 mb-6 pb-4 border-b">
-                      <span>By Dr. Kumar Anshuman</span>
-                      <span>&bull;</span>
-                      <span>{category}</span>
-                    </div>
-                    <div className="text-slate-800 leading-relaxed font-sans pt-2">
-                      {content ? (
-                        renderFormattedContent(content)
-                      ) : (
-                        <p className="text-slate-400 italic text-sm">
-                          (Empty content - write something in Editor tab)
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                )}
+                <label className="block text-xs font-bold text-slate-700 mb-2">
+                  Article Body Content *
+                  <span className="ml-2 text-[11px] font-normal text-slate-400">
+                    Select text to format &bull; Use toolbar to add images &amp; links (English &amp; हिन्दी supported)
+                  </span>
+                </label>
+                <MediumEditor
+                  content={content}
+                  onChange={setContent}
+                  onImageUpload={uploadBodyImageForEditor}
+                />
               </div>
 
               {/* Submit CTA */}
@@ -1506,142 +1282,6 @@ export default function DoctorDashboard() {
                 </table>
               </div>
             )}
-          </div>
-        )}
-
-        {/* ========================================================
-            HYPERLINK / INTERLINKING MODAL (FOR DA & SEO)
-            ======================================================== */}
-        {showLinkModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl border border-sky-100 shadow-2xl max-w-lg w-full p-6 sm:p-7 relative animate-in fade-in zoom-in-95">
-              <button
-                type="button"
-                onClick={() => setShowLinkModal(false)}
-                className="absolute top-5 right-5 text-slate-400 hover:text-slate-600 p-1.5 rounded-xl hover:bg-slate-100 transition-colors"
-              >
-                <X size={18} />
-              </button>
-
-              <div className="flex items-center gap-2.5 mb-2">
-                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <Link2 size={18} />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-[#1E3A5F]">
-                    Insert Hyperlink (SEO &amp; DA Booster)
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Interlink keywords to other articles, treatments or websites
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleInsertLink} className="space-y-4 mt-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Display / Anchor Text *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={linkText}
-                    onChange={(e) => setLinkText(e.target.value)}
-                    placeholder="e.g. नी रिप्लेसमेंट सर्जरी डेहरी or Knee Arthroscopy"
-                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-400 font-sans"
-                  />
-                  <span className="text-[10px] text-slate-400 mt-0.5 block">
-                    The clickable keyword patients and Google search will see.
-                  </span>
-                </div>
-
-                {/* Quick Interlink Dropdown for Existing Articles */}
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Quick Interlink: Pick from Existing Published Articles
-                  </label>
-                  <select
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (!val) return;
-                      const selected = blogs.find((b) => b.slug === val);
-                      if (selected) {
-                        setLinkUrl(`/blog/${selected.slug}`);
-                        if (!linkText) {
-                          setLinkText(selected.title);
-                        }
-                      }
-                    }}
-                    className="w-full px-3 py-2 bg-sky-50/70 border border-sky-200 rounded-xl text-xs text-sky-950 font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  >
-                    <option value="">-- Choose an article to link (Internal DA) --</option>
-                    {blogs.map((b) => (
-                      <option key={b._id} value={b.slug}>
-                        {b.title} ({b.category})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Target URL / Web Address *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={linkUrl}
-                    onChange={(e) => setLinkUrl(e.target.value)}
-                    placeholder="e.g. /blog/complete-guide... or https://..."
-                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  />
-                </div>
-
-                {/* Preset shortcuts */}
-                <div>
-                  <p className="text-[11px] font-semibold text-slate-500 mb-1">
-                    Or link to hospital pages:
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      { label: "Book Consultation", url: "/#contact" },
-                      { label: "Hospital Services", url: "/#services" },
-                      { label: "Blog Journal", url: "/blog" },
-                      { label: "Doctor Profile", url: "/#doctor" },
-                    ].map((shortcut) => (
-                      <button
-                        type="button"
-                        key={shortcut.label}
-                        onClick={() => {
-                          setLinkUrl(shortcut.url);
-                          if (!linkText) setLinkText(shortcut.label);
-                        }}
-                        className="text-[11px] bg-slate-100 hover:bg-sky-100 text-slate-700 hover:text-sky-800 px-2 py-1 rounded-lg border border-slate-200 transition-colors"
-                      >
-                        + {shortcut.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowLinkModal(false)}
-                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md transition-all flex items-center gap-1.5"
-                  >
-                    <Link2 size={14} />
-                    <span>Insert Link into Article</span>
-                  </button>
-                </div>
-              </form>
-            </div>
           </div>
         )}
 

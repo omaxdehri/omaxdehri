@@ -238,9 +238,16 @@ export default async function SingleBlogPage({
             )}
 
             {/* Main Formatted Article Content with Hyperlinks and Hindi Support */}
-            <div className="text-slate-800 leading-relaxed font-sans pt-2">
-              {renderFormattedContent(blog.content)}
-            </div>
+            {blog.content.trim().startsWith("<") ? (
+              <div
+                className="article-html-content prose prose-lg max-w-none text-slate-800 leading-relaxed pt-2 [&_h1]:text-3xl [&_h1]:font-extrabold [&_h1]:text-slate-900 [&_h1]:mb-3 [&_h2]:text-2xl [&_h2]:font-bold [&_h2]:text-[#1e3a5f] [&_h2]:mt-6 [&_h2]:mb-3 [&_h2]:border-b-2 [&_h2]:border-sky-100 [&_h2]:pb-1.5 [&_h3]:text-xl [&_h3]:font-bold [&_h3]:text-slate-800 [&_h3]:mt-5 [&_h3]:mb-2 [&_p]:mb-4 [&_p]:leading-relaxed [&_p]:text-slate-700 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-4 [&_li]:mb-1.5 [&_li]:text-slate-700 [&_blockquote]:border-l-4 [&_blockquote]:border-sky-500 [&_blockquote]:bg-sky-50 [&_blockquote]:px-4 [&_blockquote]:py-3 [&_blockquote]:my-5 [&_blockquote]:italic [&_blockquote]:text-slate-600 [&_blockquote]:rounded-r-lg [&_a]:text-sky-600 [&_a]:underline [&_a:hover]:text-sky-800 [&_img]:rounded-xl [&_img]:max-w-full [&_img]:mx-auto [&_img]:my-6 [&_img]:shadow-md [&_hr]:my-6 [&_hr]:border-slate-200"
+                dangerouslySetInnerHTML={{ __html: blog.content }}
+              />
+            ) : (
+              <div className="text-slate-800 leading-relaxed font-sans pt-2">
+                {renderFormattedContent(blog.content)}
+              </div>
+            )}
 
             {/* Tags */}
             {blog.tags && blog.tags.length > 0 && (
